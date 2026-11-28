@@ -9,8 +9,10 @@
 // 事件格式见 https://docs.nuancelabs.ai/server-events ，这里在 RTCDataChannel 层把它们抠出来显示。
 // 必须在通话开始前运行（扩展/用户脚本在 document_start 自动注入；书签要在点「开始」之前点）。
 (() => {
+  // 书签提示里会显示版本号，用来确认手机上跑的是不是新版
+  const VERSION = '1.2';
   if (window.__nuanceSubtitle) return;
-  window.__nuanceSubtitle = true;
+  window.__nuanceSubtitle = VERSION;
 
   const TARGET = 'zh';
   const dec = new TextDecoder();
@@ -31,8 +33,10 @@
     wrap.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;' +
       'display:flex;align-items:flex-end;justify-content:center';
     panel = wrap.appendChild(document.createElement('div'));
-    panel.style.cssText = 'box-sizing:border-box;overflow:hidden;padding:8px 12px;' +
-      'border-radius:10px;color:#fff;display:flex;flex-direction:column;justify-content:flex-end';
+    // 盖在老师画面上不加底色，靠描边保证在亮背景上也看得清
+    panel.style.cssText = 'box-sizing:border-box;overflow:hidden;padding:8px 12px;border-radius:10px;' +
+      'color:#fff;display:flex;flex-direction:column;justify-content:flex-end;' +
+      'text-shadow:0 0 2px #000,0 0 4px #000,0 1px 3px #000';
     list = panel.appendChild(document.createElement('div'));
     document.body.appendChild(wrap);
   }
@@ -105,7 +109,7 @@
       Object.assign(wrap.style, {
         left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', padding: '8px',
       });
-      Object.assign(panel.style, { width: '100%', maxHeight: '45%', background: 'rgba(0,0,0,.55)' });
+      Object.assign(panel.style, { width: '100%', maxHeight: '45%', background: 'none' });
     } else {
       Object.assign(wrap.style, {
         left: '0', top: '0', width: '100%', height: '100%', padding: `0 0 ${mobile ? 110 : 24}px`,
@@ -118,17 +122,15 @@
   function render() {
     if (!list) return;
     if (!turns.length) {
-      list.textContent = '字幕已就绪';
+      list.replaceChildren();
       return;
     }
     // 只显示最新的一句（谁在说就显示谁）
     const t = turns[turns.length - 1];
-    const me = t.who === 'me';
     const en = document.createElement('div');
-    en.style.color = me ? '#91caff' : '#fff';
-    en.textContent = (me ? '我：' : '老师：') + t.en;
+    en.textContent = (t.who === 'me' ? '我：' : '老师：') + t.en;
     const zh = document.createElement('div');
-    zh.style.cssText = `color:${me ? '#95de64' : '#ffd666'};font-size:.9em`;
+    zh.style.cssText = 'color:#ffd666;font-size:.9em';
     zh.textContent = t.zh;
     list.replaceChildren(en, zh);
   }
