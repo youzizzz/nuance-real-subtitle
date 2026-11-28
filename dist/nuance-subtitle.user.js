@@ -10,7 +10,7 @@
 // 必须在通话开始前运行（扩展/用户脚本在 document_start 自动注入；书签要在点「开始」之前点）。
 (() => {
   // 书签提示里会显示版本号，用来确认手机上跑的是不是新版
-  const VERSION = '1.2';
+  const VERSION = '1.3';
   if (window.__nuanceSubtitle) return;
   window.__nuanceSubtitle = VERSION;
 
@@ -25,10 +25,11 @@
   let wrap = null;
   let panel = null;
   let avatar = null;
-  let clips = [];
+  let selfVideo = null;
+  const clips = new Map();
 
   function mountUI() {
-    // wrap 是一层不拦点击的定位框：找到老师视频就盖在视频上，字幕贴底；找不到就铺满屏幕，字幕在屏幕底部
+    // wrap 是一层不拦点击的定位框：盖在说话人的视频上，字幕贴底；找不到视频就铺满屏幕，字幕在屏幕底部
     wrap = document.createElement('div');
     wrap.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;' +
       'display:flex;align-items:flex-end;justify-content:center';
@@ -49,7 +50,12 @@
     active = true;
     if (!wrap) mountUI();
     wrap.style.display = 'flex';
-    finder = setInterval(() => { avatar = findAvatarVideo(); clips = clipAncestors(avatar); }, 500);
+    finder = setInterval(() => {
+      avatar = findVideo(true);
+      selfVideo = findVideo(false);
+      clips.clear();
+      for (const v of [avatar, selfVideo]) if (v) clips.set(v, clipAncestors(v));
+    }, 500);
     place();
     render();
   }
@@ -59,16 +65,18 @@
     clearInterval(finder);
     wrap.style.display = 'none';
     turns.length = 0;
-    avatar = null;
-    clips = [];
+    avatar = selfVideo = null;
+    clips.clear();
   }
 
-  // 老师视频 = 面积最大的、在播远端轨（WebRTC 收到的轨，见下方 remoteTracks）的 <video>
-  function findAvatarVideo() {
+  // 老师视频 = 面积最大的、在播远端轨（WebRTC 收到的轨，见下方 remoteTracks）的 <video>；
+  // 我的视频 = 面积最大的、正开着的本地摄像头轨的 <video>（关了摄像头就找不到，我的字幕退回老师画面）
+  function findVideo(remote) {
     let best = null, area = 0;
     for (const v of document.querySelectorAll('video')) {
       const track = v.srcObject?.getVideoTracks?.()[0];
-      if (!track || !remoteTracks.has(track.id)) continue;
+      if (!track || remoteTracks.has(track.id) !== remote) continue;
+      if (!remote && (track.readyState !== 'live' || !track.enabled)) continue;
       const r = v.getBoundingClientRect();
       if (r.width * r.height > area) { best = v; area = r.width * r.height; }
     }
@@ -87,7 +95,7 @@
   }
   function visibleRect(el) {
     let { left, top, right, bottom } = el.getBoundingClientRect();
-    for (const p of clips) {
+    for (const p of clips.get(el) || []) {
       const c = p.getBoundingClientRect();
       left = Math.max(left, c.left); top = Math.max(top, c.top);
       right = Math.min(right, c.right); bottom = Math.min(bottom, c.bottom);
@@ -97,10 +105,12 @@
     return { left, top, width: right - left, height: bottom - top };
   }
 
-  // 每帧跟着老师视频的位置走（页面滚动、横竖屏切换都跟得上）
+  // 每帧跟着说话人视频的位置走（页面滚动、横竖屏切换都跟得上）
   function place() {
     if (!active) return;
-    const r = avatar?.isConnected && visibleRect(avatar);
+    const me = turns[turns.length - 1]?.who === 'me';
+    const target = me && selfVideo?.isConnected ? selfVideo : avatar;
+    const r = target?.isConnected && visibleRect(target);
     const mobile = innerWidth <= 600;
     panel.style.fontSize = `${mobile ? 15 : 17}px`;
     panel.style.lineHeight = '1.45';
