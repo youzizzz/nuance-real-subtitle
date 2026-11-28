@@ -7,7 +7,6 @@
   window.__nuanceSubtitle = true;
 
   const TARGET = 'zh';
-  const MAX_TURNS = 4;
   const dec = new TextDecoder();
   const seenTypes = new Set();
 
@@ -15,12 +14,10 @@
   const turns = [];
   const remoteTracks = new Set();
   let list = null;
-  let status = null;
   let wrap = null;
   let panel = null;
   let avatar = null;
-  let collapsed = false;
-  let statusText = '翻译：Google 网页接口';
+  let clips = [];
 
   function mountUI() {
     // wrap 是一层不拦点击的定位框：找到老师视频就盖在视频上，字幕贴底；找不到就铺满屏幕，字幕在屏幕底部
@@ -28,13 +25,9 @@
     wrap.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;' +
       'display:flex;align-items:flex-end;justify-content:center';
     panel = wrap.appendChild(document.createElement('div'));
-    panel.style.cssText = 'pointer-events:auto;box-sizing:border-box;overflow:hidden;padding:8px 12px;' +
+    panel.style.cssText = 'box-sizing:border-box;overflow:hidden;padding:8px 12px;' +
       'border-radius:10px;color:#fff;display:flex;flex-direction:column;justify-content:flex-end';
     list = panel.appendChild(document.createElement('div'));
-    status = panel.appendChild(document.createElement('div'));
-    status.style.cssText = 'color:#bfbfbf;font-size:11px;margin-top:4px';
-    // 点面板在「最近几轮」和「只看最新一句」之间切换，手机上少挡画面
-    panel.addEventListener('click', () => { collapsed = !collapsed; render(); });
     document.body.appendChild(wrap);
   }
 
@@ -46,7 +39,7 @@
     active = true;
     if (!wrap) mountUI();
     wrap.style.display = 'flex';
-    finder = setInterval(() => { avatar = findAvatarVideo(); }, 500);
+    finder = setInterval(() => { avatar = findAvatarVideo(); clips = clipAncestors(avatar); }, 500);
     place();
     render();
   }
@@ -57,6 +50,7 @@
     wrap.style.display = 'none';
     turns.length = 0;
     avatar = null;
+    clips = [];
   }
 
   // 老师视频 = 面积最大的、在播远端轨（WebRTC 收到的轨，见下方 remoteTracks）的 <video>
@@ -71,10 +65,32 @@
     return best;
   }
 
+  // 老师视频是「裁切」显示的：<video> 本身比看得见的圆角框大，靠外层 overflow:hidden 剪掉。
+  // 记下这些会裁切它的祖先，定位时取交集，得到真正看得见的那块
+  function clipAncestors(el) {
+    const out = [];
+    for (let p = el?.parentElement; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') out.push(p);
+    }
+    return out;
+  }
+  function visibleRect(el) {
+    let { left, top, right, bottom } = el.getBoundingClientRect();
+    for (const p of clips) {
+      const c = p.getBoundingClientRect();
+      left = Math.max(left, c.left); top = Math.max(top, c.top);
+      right = Math.min(right, c.right); bottom = Math.min(bottom, c.bottom);
+    }
+    left = Math.max(left, 0); top = Math.max(top, 0);
+    right = Math.min(right, innerWidth); bottom = Math.min(bottom, innerHeight);
+    return { left, top, width: right - left, height: bottom - top };
+  }
+
   // 每帧跟着老师视频的位置走（页面滚动、横竖屏切换都跟得上）
   function place() {
     if (!active) return;
-    const r = avatar?.isConnected && avatar.getBoundingClientRect();
+    const r = avatar?.isConnected && visibleRect(avatar);
     const mobile = innerWidth <= 600;
     panel.style.fontSize = `${mobile ? 15 : 17}px`;
     panel.style.lineHeight = '1.45';
@@ -93,34 +109,22 @@
     requestAnimationFrame(place);
   }
 
-  function setStatus(text) {
-    statusText = text;
-    if (status) status.textContent = text + '（点字幕框可折叠）';
-  }
-
   function render() {
     if (!list) return;
-    setStatus(statusText);
     if (!turns.length) {
       list.textContent = '字幕已就绪';
       return;
     }
-    list.replaceChildren(...turns.slice(collapsed ? -1 : -MAX_TURNS).map(t => {
-      const me = t.who === 'me';
-      const row = document.createElement('div');
-      row.style.cssText = 'margin-top:6px';
-      const en = row.appendChild(document.createElement('div'));
-      en.style.color = me ? '#91caff' : '#fff';
-      en.textContent = (me ? '我：' : '老师：') + t.en;
-      const zh = row.appendChild(document.createElement('div'));
-      zh.style.cssText = `color:${me ? '#95de64' : '#ffd666'};font-size:.9em`;
-      zh.textContent = t.zh;
-      return row;
-    }));
-    // 放不下时按整轮去掉最早的，别在顶部露出半句
-    while (list.children.length > 1 && list.getBoundingClientRect().top < panel.getBoundingClientRect().top) {
-      list.firstChild.remove();
-    }
+    // 只显示最新的一句（谁在说就显示谁）
+    const t = turns[turns.length - 1];
+    const me = t.who === 'me';
+    const en = document.createElement('div');
+    en.style.color = me ? '#91caff' : '#fff';
+    en.textContent = (me ? '我：' : '老师：') + t.en;
+    const zh = document.createElement('div');
+    zh.style.cssText = `color:${me ? '#95de64' : '#ffd666'};font-size:.9em`;
+    zh.textContent = t.zh;
+    list.replaceChildren(en, zh);
   }
 
   // ---------- 翻译 ----------
@@ -137,12 +141,8 @@
     try {
       const translator = await Translator.create({
         sourceLanguage: 'en', targetLanguage: TARGET,
-        monitor: m => m.addEventListener('downloadprogress', e => {
-          setStatus(`翻译模型下载中 ${Math.round(e.loaded * 100)}%`);
-        }),
       });
       translate = t => translator.translate(t);
-      setStatus('翻译：Chrome 内置(离线)');
     } catch (e) {
       console.warn('[字幕] 内置翻译不可用，用 Google：', e);
     }
@@ -150,10 +150,7 @@
   if ('Translator' in self) {
     Translator.availability({ sourceLanguage: 'en', targetLanguage: TARGET }).then(a => {
       if (a === 'available') initTranslator();
-      else if (a !== 'unavailable') {
-        setStatus('点一下页面任意处，启用 Chrome 内置翻译(先用 Google)');
-        addEventListener('pointerdown', initTranslator, { once: true, capture: true });
-      }
+      else if (a !== 'unavailable') addEventListener('pointerdown', initTranslator, { once: true, capture: true });
     });
   }
 
@@ -167,7 +164,6 @@
       if (t.src === text) { t.zh = out; render(); }
     } catch (e) {
       console.warn('[字幕] 翻译失败', e);
-      setStatus('翻译失败：' + e.message);
     }
   }
   // 说话中途停顿 0.8 秒就先翻一版，长句子不用等说完
