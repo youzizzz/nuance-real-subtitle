@@ -1,20 +1,34 @@
 // ==UserScript==
-// @name         Nuance 双语字幕
+// @name         Nuance Real Subtitle
 // @match        https://app.nuancelabs.ai/*
 // @run-at       document-start
 // @inject-into  page
 // ==/UserScript==
-// Nuance 实时双语字幕（老师 + 我，英文原文 + 中文翻译）
+// Nuance 实时双语字幕（老师 + 我，英文原文 + 翻译）
 // 原理：页面 SDK 通过 LiveKit 数据通道(topic "nuance_live")收到 JSON 事件，
 // 事件格式见 https://docs.nuancelabs.ai/server-events ，这里在 RTCDataChannel 层把它们抠出来显示。
 // 必须在通话开始前运行（扩展/用户脚本在 document_start 自动注入；书签要在点「开始」之前点）。
 (() => {
   // 书签提示里会显示版本号，用来确认手机上跑的是不是新版
-  const VERSION = '1.3';
+  const VERSION = '1.4';
   if (window.__nuanceSubtitle) return;
   window.__nuanceSubtitle = VERSION;
 
-  const TARGET = 'zh';
+  // 翻译成哪种语言：默认跟浏览器/系统语言；手动指定就在这个网站上执行
+  //   localStorage.nuanceSubtitleLang = 'ja'   （改回默认：localStorage.removeItem('nuanceSubtitleLang')）
+  // 然后刷新页面。英语不翻译，只显示原文
+  let lang = navigator.language || 'en';
+  try { lang = localStorage.getItem('nuanceSubtitleLang') || lang; } catch {}
+  lang = lang.toLowerCase();
+  const base = lang.split('-')[0];
+  const hant = base === 'zh' && /^zh-(tw|hk|mo|hant)/.test(lang);
+  const TARGET = hant ? 'zh-Hant' : base;               // Chrome 内置翻译用的语言码
+  const GOOGLE_TL = base === 'zh' ? (hant ? 'zh-TW' : 'zh-CN') : base;
+  const LABELS = {
+    zh: ['老师：', '我：'], 'zh-Hant': ['老師：', '我：'], ja: ['先生：', '私：'], ko: ['선생님: ', '나: '],
+    es: ['Profesora: ', 'Yo: '], fr: ['Prof : ', 'Moi : '], de: ['Lehrerin: ', 'Ich: '],
+  };
+  const [AI_LABEL, ME_LABEL] = LABELS[TARGET] || ['Teacher: ', 'Me: '];
   const dec = new TextDecoder();
   const seenTypes = new Set();
 
@@ -138,18 +152,18 @@
     // 只显示最新的一句（谁在说就显示谁）
     const t = turns[turns.length - 1];
     const en = document.createElement('div');
-    en.textContent = (t.who === 'me' ? '我：' : '老师：') + t.en;
-    const zh = document.createElement('div');
-    zh.style.cssText = 'color:#ffd666;font-size:.9em';
-    zh.textContent = t.zh;
-    list.replaceChildren(en, zh);
+    en.textContent = (t.who === 'me' ? ME_LABEL : AI_LABEL) + t.en;
+    const tr = document.createElement('div');
+    tr.style.cssText = 'color:#ffd666;font-size:.9em';
+    tr.textContent = t.tr;
+    list.replaceChildren(en, tr);
   }
 
   // ---------- 翻译 ----------
   // 优先 Chrome 内置 Translator(离线)；首次下载模型必须有用户点击，所以挂到第一次 pointerdown 上。
   // 内置不可用（Safari、手机 Chrome）时用 Google 网页翻译接口，需要能访问 Google。
   const google = async text => {
-    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=' +
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${GOOGLE_TL}&dt=t&q=` +
       encodeURIComponent(text);
     const r = await (await fetch(url)).json();
     return r[0].map(x => x[0]).join('');
@@ -165,7 +179,7 @@
       console.warn('[字幕] 内置翻译不可用，用 Google：', e);
     }
   }
-  if ('Translator' in self) {
+  if (base !== 'en' && 'Translator' in self) {
     Translator.availability({ sourceLanguage: 'en', targetLanguage: TARGET }).then(a => {
       if (a === 'available') initTranslator();
       else if (a !== 'unavailable') addEventListener('pointerdown', initTranslator, { once: true, capture: true });
@@ -175,11 +189,11 @@
   async function translateTurn(t) {
     clearTimeout(t.timer);
     const text = t.en.trim();
-    if (!text || text === t.src) return;
+    if (!text || text === t.src || base === 'en') return;
     t.src = text;
     try {
       const out = await translate(text);
-      if (t.src === text) { t.zh = out; render(); }
+      if (t.src === text) { t.tr = out; render(); }
     } catch (e) {
       console.warn('[字幕] 翻译失败', e);
     }
@@ -194,7 +208,7 @@
   function openTurn(who) {
     const last = turns[turns.length - 1];
     if (last && last.who === who && !last.closed) return last;
-    const t = { who, en: '', zh: '' };
+    const t = { who, en: '', tr: '' };
     turns.push(t);
     if (turns.length > 20) turns.shift();
     return t;

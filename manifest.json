@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Nuance 双语字幕",
-  "version": "1.0.0",
-  "description": "在 app.nuancelabs.ai 通话中实时显示老师和自己的英文原文与中文翻译",
+  "name": "Nuance Real Subtitle",
+  "version": "1.4.0",
+  "description": "Live bilingual subtitles for app.nuancelabs.ai calls: what the tutor and you say, in English plus a translation",
   "content_scripts": [
     {
       "matches": ["https://app.nuancelabs.ai/*"],

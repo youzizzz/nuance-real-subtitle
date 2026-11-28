@@ -10,7 +10,7 @@ const dist = path.join(__dirname, 'dist');
 fs.mkdirSync(dist, { recursive: true });
 
 const header = `// ==UserScript==
-// @name         Nuance 双语字幕
+// @name         Nuance Real Subtitle
 // @match        https://app.nuancelabs.ai/*
 // @run-at       document-start
 // @inject-into  page
@@ -25,7 +25,11 @@ const code = src.split('\n').filter(l => !l.trim().startsWith('//')).map(l => l.
 const version = src.match(/const VERSION = '(.+?)'/)[1];
 const wrapped = `(() => { const prev = window.__nuanceSubtitle;
 ${code}
-const msg = !prev ? '字幕 ${version} 已加载，可以开始通话了' : prev === '${version}' ? '字幕 ${version} 已经加载过了' : '页面里还是旧版字幕，请刷新页面后再点书签';
+let lang = navigator.language; try { lang = localStorage.getItem('nuanceSubtitleLang') || lang; } catch {}
+const M = /^zh/i.test(lang) ? ['字幕 ${version} 已加载，可以开始通话了', '字幕 ${version} 已经加载过了', '页面里还是旧版字幕，请刷新页面后再点书签']
+  : /^ja/i.test(lang) ? ['字幕 ${version} を読み込みました。通話を始めてください', '字幕 ${version} は読み込み済みです', '古いバージョンが動いています。ページを再読み込みしてからもう一度ブックマークを押してください']
+  : ['Subtitles ${version} loaded, you can start the call', 'Subtitles ${version} already loaded', 'An older version is running. Reload the page, then tap the bookmark again'];
+const msg = !prev ? M[0] : prev === '${version}' ? M[1] : M[2];
 const d = document.createElement('div'); d.textContent = msg;
 d.style.cssText = 'position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:2147483647;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.75);color:#fff;font:14px system-ui,sans-serif';
 document.body.appendChild(d); setTimeout(() => d.remove(), prev && prev !== '${version}' ? 5000 : 2000); })();`;
