@@ -19,28 +19,68 @@
 
   // ---------- 字幕面板 ----------
   const turns = [];
+  const remoteTracks = new Set();
   let list = null;
   let status = null;
+  let wrap = null;
+  let panel = null;
+  let avatar = null;
   let collapsed = false;
   let statusText = '翻译：Google 网页接口';
 
   function mountUI() {
-    const mobile = matchMedia('(max-width: 600px)').matches;
-    const panel = document.createElement('div');
-    panel.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:2147483647;' +
-      `bottom:${mobile ? 110 : 24}px;width:min(94vw,760px);max-height:45vh;overflow:hidden;` +
-      'padding:8px 12px;border-radius:10px;background:rgba(0,0,0,.72);color:#fff;' +
-      `font:${mobile ? 15 : 17}px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;justify-content:flex-end`;
+    // wrap 是一层不拦点击的定位框：找到老师视频就盖在视频上，字幕贴底；找不到就铺满屏幕，字幕在屏幕底部
+    wrap = document.createElement('div');
+    wrap.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;' +
+      'display:flex;align-items:flex-end;justify-content:center';
+    panel = wrap.appendChild(document.createElement('div'));
+    panel.style.cssText = 'pointer-events:auto;box-sizing:border-box;overflow:hidden;padding:8px 12px;' +
+      'border-radius:10px;color:#fff;display:flex;flex-direction:column;justify-content:flex-end';
     list = panel.appendChild(document.createElement('div'));
     status = panel.appendChild(document.createElement('div'));
-    status.style.cssText = 'color:#8c8c8c;font-size:11px;margin-top:4px';
+    status.style.cssText = 'color:#bfbfbf;font-size:11px;margin-top:4px';
     // 点面板在「最近几轮」和「只看最新一句」之间切换，手机上少挡画面
     panel.addEventListener('click', () => { collapsed = !collapsed; render(); });
-    document.body.appendChild(panel);
+    document.body.appendChild(wrap);
+    setInterval(() => { avatar = findAvatarVideo(); }, 500);
+    place();
     render();
   }
   if (document.body) mountUI();
   else document.addEventListener('DOMContentLoaded', mountUI);
+
+  // 老师视频 = 面积最大的、在播远端轨（WebRTC 收到的轨，见下方 remoteTracks）的 <video>
+  function findAvatarVideo() {
+    let best = null, area = 0;
+    for (const v of document.querySelectorAll('video')) {
+      const track = v.srcObject?.getVideoTracks?.()[0];
+      if (!track || !remoteTracks.has(track.id)) continue;
+      const r = v.getBoundingClientRect();
+      if (r.width * r.height > area) { best = v; area = r.width * r.height; }
+    }
+    return best;
+  }
+
+  // 每帧跟着老师视频的位置走（页面滚动、横竖屏切换都跟得上）
+  function place() {
+    const r = avatar?.isConnected && avatar.getBoundingClientRect();
+    const mobile = innerWidth <= 600;
+    panel.style.fontSize = `${mobile ? 15 : 17}px`;
+    panel.style.lineHeight = '1.45';
+    panel.style.fontFamily = 'system-ui,sans-serif';
+    if (r && r.width > 0 && r.height > 0) {
+      Object.assign(wrap.style, {
+        left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', padding: '8px',
+      });
+      Object.assign(panel.style, { width: '100%', maxHeight: '45%', background: 'rgba(0,0,0,.55)' });
+    } else {
+      Object.assign(wrap.style, {
+        left: '0', top: '0', width: '100%', height: '100%', padding: `0 0 ${mobile ? 110 : 24}px`,
+      });
+      Object.assign(panel.style, { width: 'min(94vw,760px)', maxHeight: '45vh', background: 'rgba(0,0,0,.72)' });
+    }
+    requestAnimationFrame(place);
+  }
 
   function setStatus(text) {
     statusText = text;
@@ -66,6 +106,10 @@
       zh.textContent = t.zh;
       return row;
     }));
+    // 放不下时按整轮去掉最早的，别在顶部露出半句
+    while (list.children.length > 1 && list.getBoundingClientRect().top < panel.getBoundingClientRect().top) {
+      list.firstChild.remove();
+    }
   }
 
   // ---------- 翻译 ----------
@@ -186,4 +230,13 @@
     },
   });
   console.log('[字幕] 已挂载');
+
+  // 记下 WebRTC 收到的远端轨 id，用来认出哪个 <video> 是老师（本地摄像头不会出现在这里）
+  const PC = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends PC {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('track', e => remoteTracks.add(e.track.id));
+    }
+  };
 })();
