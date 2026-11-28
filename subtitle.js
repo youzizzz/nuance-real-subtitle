@@ -36,12 +36,28 @@
     // 点面板在「最近几轮」和「只看最新一句」之间切换，手机上少挡画面
     panel.addEventListener('click', () => { collapsed = !collapsed; render(); });
     document.body.appendChild(wrap);
-    setInterval(() => { avatar = findAvatarVideo(); }, 500);
+  }
+
+  // 字幕框只在对话中存在：收到第一条对话事件时出现，session.closed 或数据通道关闭时消失
+  let active = false;
+  let finder = null;
+  function startSession() {
+    if (active) return;
+    active = true;
+    if (!wrap) mountUI();
+    wrap.style.display = 'flex';
+    finder = setInterval(() => { avatar = findAvatarVideo(); }, 500);
     place();
     render();
   }
-  if (document.body) mountUI();
-  else document.addEventListener('DOMContentLoaded', mountUI);
+  function endSession() {
+    if (!active) return;
+    active = false;
+    clearInterval(finder);
+    wrap.style.display = 'none';
+    turns.length = 0;
+    avatar = null;
+  }
 
   // 老师视频 = 面积最大的、在播远端轨（WebRTC 收到的轨，见下方 remoteTracks）的 <video>
   function findAvatarVideo() {
@@ -57,6 +73,7 @@
 
   // 每帧跟着老师视频的位置走（页面滚动、横竖屏切换都跟得上）
   function place() {
+    if (!active) return;
     const r = avatar?.isConnected && avatar.getBoundingClientRect();
     const mobile = innerWidth <= 600;
     panel.style.fontSize = `${mobile ? 15 : 17}px`;
@@ -85,7 +102,7 @@
     if (!list) return;
     setStatus(statusText);
     if (!turns.length) {
-      list.textContent = '字幕已就绪，开始通话吧';
+      list.textContent = '字幕已就绪';
       return;
     }
     list.replaceChildren(...turns.slice(collapsed ? -1 : -MAX_TURNS).map(t => {
@@ -171,6 +188,8 @@
 
   function onEvent(ev) {
     if (!seenTypes.has(ev.type)) { seenTypes.add(ev.type); console.log('[字幕] 新事件类型', ev.type, ev); }
+    if (ev.type === 'session.closed') return endSession();
+    startSession();
     switch (ev.type) {
       case 'session.output_transcript.delta': {
         const t = openTurn('ai');
@@ -204,21 +223,27 @@
 
   // ---------- 抓 RTCDataChannel ----------
   // LiveKit 包是 protobuf，JSON 载荷原样嵌在里面：解码成文本后截取第一个 { 到最后一个 }
-  function sniff(data) {
+  function sniff(data, channel) {
     if (typeof data !== 'string') data = dec.decode(data);
     if (!data.includes('session.')) return;
     const i = data.indexOf('{'), j = data.lastIndexOf('}');
     if (i < 0 || j < i) return;
-    try { onEvent(JSON.parse(data.slice(i, j + 1))); } catch {}
+    let ev;
+    try { ev = JSON.parse(data.slice(i, j + 1)); } catch { return; }
+    // 没收到 session.closed 就断开（离开页面、掉线）时，靠通道关闭收起字幕
+    if (!watched.has(channel)) { watched.add(channel); channel.addEventListener('close', endSession); }
+    onEvent(ev);
   }
+  const watched = new WeakSet();
 
   const desc = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'onmessage');
   Object.defineProperty(RTCDataChannel.prototype, 'onmessage', {
     configurable: true,
     get() { return desc.get.call(this); },
     set(fn) {
+      const channel = this;
       desc.set.call(this, function (e) {
-        try { sniff(e.data); } catch {}
+        try { sniff(e.data, channel); } catch {}
         return fn && fn.apply(this, arguments);
       });
     },

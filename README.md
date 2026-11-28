@@ -22,7 +22,7 @@
 
 1. 打开 `chrome://extensions`，右上角打开「开发者模式」
 2. 「加载已解压的扩展程序」→ 选本仓库目录（含 `manifest.json` 的那一层）
-3. 刷新 nuancelabs 页面，底部出现「字幕已就绪」即可
+3. 刷新 nuancelabs 页面，开始通话后字幕框自动出现在老师视频底部
 
 翻译优先用 Chrome 内置离线翻译（第一次需点一下页面下载模型），不可用时用 Google。
 
@@ -31,7 +31,7 @@
 1. App Store 装免费的「Userscripts」（作者 Justin Wasack / quoid）
 2. 设置 → App → Safari → 扩展 → Userscripts：打开，并允许在 app.nuancelabs.ai 上运行
 3. 把 `dist/nuance-subtitle.user.js` 放进 Userscripts 的脚本文件夹（可以用「文件」App；或在 Safari 里点地址栏左侧的扩展图标 → Userscripts → 新建 JS，粘贴全文保存）
-4. 打开 nuancelabs，看到「字幕已就绪」再开始通话
+4. 打开 nuancelabs 开始通话，字幕框自动出现
 
 ## iPhone Chrome / Safari（书签）
 
@@ -42,10 +42,11 @@ iOS 上的 Chrome 不支持扩展，只能用书签：
 2. 打开 nuancelabs，**在点开始通话之前**：
    - Chrome：地址栏输入「字幕」，点下拉里那个书签
    - Safari：书签栏里点「字幕」
-3. 看到「字幕已就绪」再开始通话；刷新页面后要重新点
+3. 顶部提示「字幕已加载」后再开始通话；刷新页面后要重新点
 
 ## 已知限制
 
 - 手机上没有 Chrome 内置翻译，只能用 Google 翻译接口，手机网络需要能访问 Google
 - 你打字发的消息不在转写事件里，不会出字幕
+- 字幕框只在对话中显示：对话开始时出现，结束后消失；首页、录制回放页不显示
 - 点字幕框可以在「最近 4 轮」和「只看最新一句」之间切换
